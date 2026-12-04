@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["mts-esp-client-sys", "mts-esp-master-sys"]
+members = ["mts-esp", "mts-esp-client-sys", "mts-esp-master-sys"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,3 +9,4 @@ publish = false
 
 [workspace.dependencies]
 cc = "1"
+mts-esp-client-sys = { path = "mts-esp-client-sys" }

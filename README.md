@@ -1,14 +1,19 @@
 # mts-esp
 
-Raw, unsafe Rust bindings to ODDSound's [MTS-ESP](https://github.com/ODDSound/MTS-ESP)
-microtuning library, for MELOD's Plugins.
+Rust bindings to ODDSound's [MTS-ESP](https://github.com/ODDSound/MTS-ESP) microtuning
+library, for MELOD's Plugins.
 
 | Crate | Wraps | For |
 |---|---|---|
+| `mts-esp` | `mts-esp-client-sys`, safely | synths: `Client` (use this one) |
 | `mts-esp-client-sys` | `MTS-ESP/Client/libMTSClient.{h,cpp}` | plugins that follow the session's tuning |
 | `mts-esp-master-sys` | `MTS-ESP/Master/libMTSMaster.{h,cpp}` | a plugin that sets the session's tuning |
 
-Each crate compiles its `.cpp` with `cc` into a static library. That code loads the user's
+`mts-esp` is the safe layer: one `mts_esp::Client` per plugin instance, notes as `u8`,
+channels as `Option<u8>` (`None` = unknown), `Send + Sync`, real-time safe apart from
+creating/dropping a client and `scale_name()`. There is no safe master layer yet.
+
+Each `-sys` crate compiles its `.cpp` with `cc` into a static library. That code loads the user's
 installed `libMTS` (`LIBMTS.dll` in `Common Files\MTS-ESP`, `libMTS.dylib`, `libMTS.so`) at
 run time, so nothing needs to be installed to build, and without it the client returns 12-TET
 tuning (or tuning from MTS SysEx) and the master does nothing. The headers document how to

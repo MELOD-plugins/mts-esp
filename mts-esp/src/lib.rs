@@ -1,0 +1,285 @@
+//! Safe bindings to the client side of ODDSound's [MTS-ESP](https://github.com/ODDSound/MTS-ESP)
+//! microtuning, for synths that follow the tuning a master plugin sets for the whole session.
+//!
+//! Each plugin instance owns one [`Client`]. On every note-on, ask it whether to play the note
+//! ([`Client::should_filter_note`]) and at which pitch ([`Client::note_to_frequency`] or
+//! [`Client::retuning_in_semitones`]); keep asking while the note is held so it follows tuning
+//! changes. Without a master the client returns 12-TET, or the tuning from MTS SysEx messages
+//! given to [`Client::parse_midi`].
+//!
+//! The user's installed `libMTS` is loaded when the plugin binary loads. Without it every call
+//! still works and simply never sees a master.
+//!
+//! # Notes and channels
+//!
+//! Notes are MIDI note numbers 0..=127 (higher values wrap). Channels are `Some(0..=15)`, or
+//! `None` when the channel isn't known; pass the channel whenever possible, as masters may use
+//! per-channel tables (for keyboards with more than 128 keys) and per-channel note filtering.
+//! Upstream recommends not passing it while the plugin is in MPE mode. Channels above 15 count
+//! as unknown.
+//!
+//! # Threads and real time
+//!
+//! [`Client::new`] and dropping a client allocate and talk to `libMTS`: do both off the audio
+//! thread. Everything else is real-time safe (no allocation or locks) except
+//! [`Client::scale_name`], which returns a `String`. Queries that update the client's caches take
+//! `&mut self`; the rest take `&self`. A client is `Send` and `Sync`.
+//!
+//! ```
+//! let mut client = mts_esp::Client::new();
+//! if !client.should_filter_note(69, Some(0)) {
+//!   let hz = client.note_to_frequency(69, Some(0));
+//!   assert!(hz > 0.0);
+//! }
+//! ```
+
+use core::{ffi::CStr, fmt, ptr::NonNull};
+
+use mts_esp_client_sys as sys;
+
+/// A registered MTS-ESP client: one per plugin instance. Deregisters on drop.
+pub struct Client {
+  raw: NonNull<sys::MTSClient>,
+}
+
+// SAFETY: the C++ client has no thread affinity. Methods that write its state take `&mut self`;
+// the `&self` ones only read it (written only under `&mut self`) or call into libMTS, which is
+// built to be called from every plugin's threads.
+unsafe impl Send for Client {}
+unsafe impl Sync for Client {}
+
+impl Client {
+  /// Registers a client with MTS-ESP. Call it when the plugin instance is created (not on the
+  /// audio thread).
+  pub fn new() -> Self {
+    // SAFETY: no preconditions; the result is checked for null.
+    let raw = unsafe { sys::MTS_RegisterClient() };
+    Self {
+      raw: NonNull::new(raw).expect("MTS_RegisterClient returned null"),
+    }
+  }
+
+  fn ptr(&self) -> *mut sys::MTSClient {
+    self.raw.as_ptr()
+  }
+
+  /// Whether a master plugin is connected, so its tuning is in use.
+  pub fn has_master(&self) -> bool {
+    // SAFETY: `ptr` is a live client.
+    unsafe { sys::MTS_HasMaster(self.ptr()) }
+  }
+
+  /// Whether the installed `libMTS` is older than this API and may lack some features. Worth
+  /// telling the user, with a pointer to the installers at
+  /// <https://github.com/ODDSound/MTS-ESP/tree/main/libMTS>.
+  pub fn should_update_library(&self) -> bool {
+    // SAFETY: `ptr` is a live client.
+    unsafe { sys::MTS_Client_ShouldUpdateLibrary(self.ptr()) }
+  }
+
+  /// Whether the master unmapped this note, so a note-on for it should play nothing.
+  pub fn should_filter_note(&mut self, note: u8, channel: Option<u8>) -> bool {
+    // SAFETY: `ptr` is a live client, `&mut self` covers the state it updates.
+    unsafe { sys::MTS_ShouldFilterNote(self.ptr(), note_arg(note), channel_arg(channel)) }
+  }
+
+  /// The note's frequency in Hz.
+  pub fn note_to_frequency(&mut self, note: u8, channel: Option<u8>) -> f64 {
+    // SAFETY: as in `should_filter_note`.
+    unsafe { sys::MTS_NoteToFrequency(self.ptr(), note_arg(note), channel_arg(channel)) }
+  }
+
+  /// How far the note is retuned from 12-TET (A4 = 440 Hz), in semitones.
+  pub fn retuning_in_semitones(&mut self, note: u8, channel: Option<u8>) -> f64 {
+    // SAFETY: as in `should_filter_note`.
+    unsafe { sys::MTS_RetuningInSemitones(self.ptr(), note_arg(note), channel_arg(channel)) }
+  }
+
+  /// The note's frequency divided by its 12-TET frequency (A4 = 440 Hz).
+  pub fn retuning_as_ratio(&mut self, note: u8, channel: Option<u8>) -> f64 {
+    // SAFETY: as in `should_filter_note`.
+    unsafe { sys::MTS_RetuningAsRatio(self.ptr(), note_arg(note), channel_arg(channel)) }
+  }
+
+  /// The mapped note whose pitch is closest to `hz`. When the note will be sent on a known
+  /// channel, pass it, so that channel's table is used.
+  pub fn frequency_to_note(&self, hz: f64, channel: Option<u8>) -> u8 {
+    // SAFETY: `ptr` is a live client; this only reads its state.
+    let note = unsafe { sys::MTS_FrequencyToNote(self.ptr(), hz, channel_arg(channel)) };
+    note as u8 & 127
+  }
+
+  /// The mapped note closest to `hz` and the channel (0..=15) to send it on, for senders free to
+  /// pick any channel; multi-channel tables are searched too.
+  pub fn frequency_to_note_and_channel(&self, hz: f64) -> (u8, u8) {
+    let mut channel: core::ffi::c_schar = 0;
+    // SAFETY: `ptr` is a live client and `channel` a valid place for the result.
+    let note = unsafe { sys::MTS_FrequencyToNoteAndChannel(self.ptr(), hz, &mut channel) };
+    (note as u8 & 127, channel as u8 & 15)
+  }
+
+  /// The current scale's name: the master's, or the one from MTS SysEx ("12-TET" before any).
+  /// Allocates.
+  pub fn scale_name(&self) -> String {
+    // SAFETY: `ptr` is a live client.
+    let name = unsafe { sys::MTS_GetScaleName(self.ptr()) };
+    if name.is_null() {
+      return String::new();
+    }
+    // SAFETY: a non-null result is a NUL-terminated string that lives at least until the scale
+    // changes; it is copied right away.
+    unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned()
+  }
+
+  /// The ratio of the scale's period (2.0 for an octave, the default without a master).
+  pub fn period_ratio(&self) -> f64 {
+    // SAFETY: `ptr` is a live client.
+    unsafe { sys::MTS_GetPeriodRatio(self.ptr()) }
+  }
+
+  /// The scale's period in semitones (12.0 without a master).
+  pub fn period_semitones(&mut self) -> f64 {
+    // SAFETY: `ptr` is a live client, `&mut self` covers the cache it updates.
+    unsafe { sys::MTS_GetPeriodSemitones(self.ptr()) }
+  }
+
+  /// The number of keys between repeats of the keyboard mapping, if the master gave one.
+  pub fn map_size(&self) -> Option<u8> {
+    // SAFETY: `ptr` is a live client.
+    valid_key(unsafe { sys::MTS_GetMapSize(self.ptr()) })
+  }
+
+  /// The key the keyboard mapping starts on, if the master gave one.
+  pub fn map_start_key(&self) -> Option<u8> {
+    // SAFETY: `ptr` is a live client.
+    valid_key(unsafe { sys::MTS_GetMapStartKey(self.ptr()) })
+  }
+
+  /// The key whose frequency the tuning is defined from, if the master gave one.
+  pub fn ref_key(&self) -> Option<u8> {
+    // SAFETY: `ptr` is a live client.
+    valid_key(unsafe { sys::MTS_GetRefKey(self.ptr()) })
+  }
+
+  /// Reads MIDI Tuning Standard SysEx messages (every format) from `data`, retuning the client
+  /// while no master is connected. Other bytes are skipped. Each call must hold whole messages:
+  /// the parser keeps no state between calls.
+  pub fn parse_midi(&mut self, data: &[u8]) {
+    // Slices longer than i32::MAX can't be passed at once; MTS messages are far shorter.
+    let len = data.len().min(i32::MAX as usize);
+    // SAFETY: `ptr` is a live client, `&mut self` covers the tables it updates, and `data` is
+    // valid for `len` bytes.
+    unsafe { sys::MTS_ParseMIDIDataU(self.ptr(), data.as_ptr(), len as _) }
+  }
+
+  /// Whether a valid MTS SysEx message was received, so its tuning is used without a master.
+  pub fn has_received_mts_sysex(&self) -> bool {
+    // SAFETY: `ptr` is a live client.
+    unsafe { sys::MTS_HasReceivedMTSSysEx(self.ptr()) }
+  }
+}
+
+impl Default for Client {
+  fn default() -> Self {
+    Self::new()
+  }
+}
+
+impl Drop for Client {
+  fn drop(&mut self) {
+    // SAFETY: `ptr` came from MTS_RegisterClient and is deregistered once.
+    unsafe { sys::MTS_DeregisterClient(self.ptr()) }
+  }
+}
+
+impl fmt::Debug for Client {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("Client")
+      .field("has_master", &self.has_master())
+      .finish_non_exhaustive()
+  }
+}
+
+fn note_arg(note: u8) -> core::ffi::c_char {
+  (note & 127) as _
+}
+
+fn channel_arg(channel: Option<u8>) -> core::ffi::c_schar {
+  match channel {
+    Some(c) if c < 16 => c as _,
+    _ => -1,
+  }
+}
+
+fn valid_key(value: core::ffi::c_schar) -> Option<u8> {
+  (value >= 0).then_some(value as u8)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn assert_send_sync<T: Send + Sync>() {}
+
+  #[test]
+  fn is_send_and_sync() {
+    assert_send_sync::<Client>();
+  }
+
+  #[test]
+  fn arguments() {
+    assert_eq!(note_arg(200), 72);
+    assert_eq!(channel_arg(None), -1);
+    assert_eq!(channel_arg(Some(15)), 15);
+    assert_eq!(channel_arg(Some(16)), -1);
+    assert_eq!(valid_key(-1), None);
+    assert_eq!(valid_key(60), Some(60));
+  }
+
+  #[test]
+  fn twelve_tet_without_master() {
+    let mut client = Client::new();
+    if client.has_master() {
+      return;
+    }
+    assert!((client.note_to_frequency(69, None) - 440.0).abs() < 1e-9);
+    assert!((client.note_to_frequency(81, Some(3)) - 880.0).abs() < 1e-9);
+    assert_eq!(client.retuning_in_semitones(60, Some(0)), 0.0);
+    assert_eq!(client.retuning_as_ratio(60, Some(0)), 1.0);
+    assert!(!client.should_filter_note(60, Some(0)));
+    assert_eq!(client.frequency_to_note(445.0, None), 69);
+    assert_eq!(client.frequency_to_note_and_channel(261.0), (60, 0));
+    assert_eq!(client.scale_name(), "12-TET");
+    assert_eq!(client.period_ratio(), 2.0);
+    assert!((client.period_semitones() - 12.0).abs() < 1e-9);
+    assert_eq!(
+      (client.map_size(), client.map_start_key(), client.ref_key()),
+      (None, None, None)
+    );
+    assert!(!client.has_received_mts_sysex());
+  }
+
+  #[test]
+  fn sysex_retunes_without_master() {
+    let mut client = Client::new();
+    if client.has_master() {
+      return;
+    }
+    // Single note tuning change (real time): note 69 to MIDI note 70 + 0x2000 / 16383 semitone
+    // (libMTS divides the 14-bit fraction by 16383).
+    client.parse_midi(&[0xF0, 0x7F, 0x7F, 0x08, 0x02, 0x00, 0x01, 69, 70, 0x40, 0x00, 0xF7]);
+    assert!(client.has_received_mts_sysex());
+    let semitones = 1.0 + 8192.0 / 16383.0;
+    assert!((client.retuning_in_semitones(69, None) - semitones).abs() < 1e-9);
+    assert!((client.retuning_as_ratio(69, None) - (semitones / 12.0).exp2()).abs() < 1e-9);
+    assert!(client.retuning_in_semitones(68, None).abs() < 1e-9);
+  }
+
+  #[test]
+  fn ignores_other_midi() {
+    let mut client = Client::new();
+    client.parse_midi(&[0x90, 60, 100, 0x80, 60, 0]);
+    client.parse_midi(&[]);
+    assert!(!client.has_received_mts_sysex());
+  }
+}
