@@ -22,7 +22,7 @@
 //!
 //! [`Client::new`] and dropping a client allocate and talk to `libMTS`: do both off the audio
 //! thread. Everything else is real-time safe (no allocation or locks) except
-//! [`Client::scale_name`], which returns a `String`. Queries that update the client's caches take
+//! [`Client::scale_name`], which returns a `String` ([`Client::scale_name_into`] doesn't). Queries that update the client's caches take
 //! `&mut self`; the rest take `&self`. A client is `Send` and `Sync`.
 //!
 //! ```
@@ -129,6 +129,22 @@ impl Client {
     // SAFETY: a non-null result is a NUL-terminated string that lives at least until the scale
     // changes; it is copied right away.
     unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned()
+  }
+
+  /// Copies as much of the scale's name as fits into `out` (bytes of UTF-8, perhaps cut inside
+  /// a character) and returns how many bytes it copied. Real-time safe, unlike
+  /// [`Client::scale_name`].
+  pub fn scale_name_into(&self, out: &mut [u8]) -> usize {
+    // SAFETY: `ptr` is a live client.
+    let name = unsafe { sys::MTS_GetScaleName(self.ptr()) };
+    if name.is_null() {
+      return 0;
+    }
+    // SAFETY: as in `scale_name`; `to_bytes` only scans to the NUL.
+    let bytes = unsafe { CStr::from_ptr(name) }.to_bytes();
+    let n = bytes.len().min(out.len());
+    out[..n].copy_from_slice(&bytes[..n]);
+    n
   }
 
   /// The ratio of the scale's period (2.0 for an octave, the default without a master).
@@ -250,6 +266,9 @@ mod tests {
     assert_eq!(client.frequency_to_note(445.0, None), 69);
     assert_eq!(client.frequency_to_note_and_channel(261.0), (60, 0));
     assert_eq!(client.scale_name(), "12-TET");
+    let mut buf = [0; 4];
+    assert_eq!(client.scale_name_into(&mut buf), 4);
+    assert_eq!(&buf, b"12-T");
     assert_eq!(client.period_ratio(), 2.0);
     assert!((client.period_semitones() - 12.0).abs() < 1e-9);
     assert_eq!(
