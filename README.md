@@ -88,11 +88,15 @@ committed, so building needs no extra tools.
 a master is ignored by default, as it takes over the MTS-ESP session; run it with no host open:
 `cargo test -p mts-esp-master -- --ignored`.
 
-## Commits
+## Contributing
+
+These crates aren't meant to grow: apart from following upstream updates, they won't get new
+features, so there is little to contribute. Fixes to existing behavior are welcome.
+
+All contributions must be licensed under the BSD Zero Clause License, like the rest of the crates.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
-`.githooks/commit-msg` checks the header; enable it once per clone:
-`git config core.hooksPath .githooks`.
+Run `git config core.hooksPath .githooks` once after cloning, so a hook checks them.
 
 ## License
 
