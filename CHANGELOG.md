@@ -1,7 +1,5 @@
 # Changelog
 
-Every crate in this workspace shares one version. Each release is tagged `v<version>`.
-
 ## 0.1.0 (unreleased)
 
 First release.

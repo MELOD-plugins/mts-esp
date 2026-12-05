@@ -3,7 +3,6 @@ resolver = "3"
 members = ["mts-esp-client", "mts-esp-client-sys", "mts-esp-master", "mts-esp-master-sys"]
 
 [workspace.package]
-version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 authors = ["MELOD"]
