@@ -64,6 +64,11 @@ pub const SCALE_NAME_CAPACITY: usize = 255;
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 
 /// The registered MTS-ESP master of the session. Deregisters on drop.
+///
+/// Another plugin may take the session over with [`RegisterError::reinitialize`] while this
+/// master is alive. `libMTS` has no way to tell us: this master's calls then change the new
+/// master's tuning, and dropping it deregisters the new master. Only the user can sort that out
+/// (by removing one of the two), so say in the plugin that it is the session's master.
 pub struct Master {
   _private: (),
 }
@@ -73,6 +78,7 @@ pub struct Master {
 /// Neither `Copy` nor `Clone`: an error describes the session when registering failed, so
 /// [`RegisterError::reinitialize`] consumes it. Ask the user right away rather than keeping it.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RegisterError {
   /// Another master is connected (in this session, or left behind by a host that crashed).
   /// Tell the user; offer [`RegisterError::reinitialize`] only if
@@ -97,7 +103,9 @@ impl RegisterError {
   /// Resets MTS-ESP (tuning, scale name, filters, the client count and the master connection)
   /// and registers us. Only for when the user chose it, right after being told another master
   /// seems connected: a live one loses the session, and `libMTS` can't tell a live master from
-  /// one left by a crash. If no master is connected any more, this registers without resetting.
+  /// one left by a crash. The master it displaces isn't told: when that one is dropped later, it
+  /// deregisters ours (see [`Master`]). If no master is connected any more, this registers
+  /// without resetting.
   /// `None` when [`RegisterError::can_reinitialize`] is false, or this plugin binary got a
   /// master meanwhile.
   #[must_use]

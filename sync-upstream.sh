@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 
 commit="$(git -C MTS-ESP describe --tags --always) ($(git -C MTS-ESP rev-parse HEAD))"
 for kind in Client Master; do
-  crate="mts-esp-${kind,,}-sys"
+  crate="mts-esp-$(printf %s "$kind" | tr "[:upper:]" "[:lower:]")-sys"  # not ${kind,,}: macOS ships bash 3.2
   rm -rf "$crate/upstream"
   mkdir -p "$crate/upstream"
   cp "MTS-ESP/$kind/libMTS$kind.h" "MTS-ESP/$kind/libMTS$kind.cpp" MTS-ESP/LICENSE "$crate/upstream/"

@@ -22,8 +22,10 @@
 //! # Threads and real time
 //!
 //! [`Client::new`] and dropping a client allocate and talk to `libMTS`: do both off the audio
-//! thread. Everything else is real-time safe (no allocation or locks) except
-//! [`Client::scale_name`], which returns a `String` ([`Client::scale_name_into`] doesn't).
+//! thread. Everything else is real-time safe (no allocation or locks on our side; `libMTS` is
+//! built to be called from audio threads) except [`Client::scale_name`], which returns a
+//! `String` ([`Client::scale_name_into`] doesn't). [`Client::frequency_to_note_and_channel`]
+//! may call into `libMTS` up to 2048 times: fine per note, not per sample.
 //! Queries that update the client's caches take `&mut self`; the rest take `&self`. A client is
 //! `Send` and `Sync`.
 //!
@@ -153,10 +155,13 @@ impl Client {
     unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned()
   }
 
-  /// Copies as much of the scale's name as fits into `out` (bytes of UTF-8, perhaps cut inside
-  /// a character) and returns how many bytes it copied. Real-time safe, unlike
-  /// [`Client::scale_name`]. Like it, it may read a mix of two names while the master renames
-  /// the scale.
+  /// Copies as much of the scale's name as fits into `out` and returns how many bytes it copied.
+  /// Real-time safe, unlike [`Client::scale_name`]. Like it, it may read a mix of two names while
+  /// the master renames the scale.
+  ///
+  /// The bytes are usually UTF-8 but not always (a master may set any bytes, and a SysEx name
+  /// may hold a stray `0xF0`), and the cut may fall inside a character: decode them lossily,
+  /// e.g. with [`String::from_utf8_lossy`].
   pub fn scale_name_into(&self, out: &mut [u8]) -> usize {
     // SAFETY: `ptr` is a live client.
     let name = unsafe { sys::MTS_GetScaleName(self.ptr()) };
@@ -185,13 +190,16 @@ impl Client {
   }
 
   /// The number of keys between repeats of the keyboard mapping, if the master gave one.
+  /// Without a master, 12 after an octave-format MTS SysEx message, until the next
+  /// [`Client::parse_midi`] call without one.
   #[must_use]
   pub fn map_size(&self) -> Option<u8> {
     // SAFETY: `ptr` is a live client.
     valid_key(unsafe { sys::MTS_GetMapSize(self.ptr()) })
   }
 
-  /// The key the keyboard mapping starts on, if the master gave one.
+  /// The key the keyboard mapping starts on, if the master gave one. Without a master, 60 after
+  /// an octave-format MTS SysEx message, until the next [`Client::parse_midi`] call without one.
   #[must_use]
   pub fn map_start_key(&self) -> Option<u8> {
     // SAFETY: `ptr` is a live client.
@@ -206,8 +214,12 @@ impl Client {
   }
 
   /// Reads MIDI Tuning Standard SysEx messages (every format) from `data`, retuning the client
-  /// while no master is connected. Other bytes are skipped. Each call must hold whole messages:
-  /// the parser keeps no state between calls.
+  /// while no master is connected. Each call must hold whole messages: the parser keeps no
+  /// state between calls.
+  ///
+  /// Pass only MTS SysEx messages. Other bytes are skipped, but every call that holds no
+  /// octave-format message resets [`Client::map_size`] and [`Client::map_start_key`] (upstream's
+  /// parser does), so a later note-on or other SysEx would lose them. The tuning itself stays.
   pub fn parse_midi(&mut self, data: &[u8]) {
     // Slices longer than i32::MAX can't be passed at once; MTS messages are far shorter.
     let len = data.len().min(i32::MAX as usize);
