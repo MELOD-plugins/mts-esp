@@ -1,5 +1,6 @@
-//! Safe bindings to the master side of MTS-ESP (feature `master`), for a plugin that sets the
-//! tuning of every MTS-ESP client in the session.
+//! Safe bindings to the master side of ODDSound's [MTS-ESP](https://github.com/ODDSound/MTS-ESP)
+//! microtuning, for a plugin that sets the tuning of every MTS-ESP client in the session (the
+//! client side is the `mts-esp-client` crate).
 //!
 //! Only one master may be registered in a session. [`Master::register`] registers one, or says
 //! why it can't ([`RegisterError`]); the [`Master`] it returns sets the tuning and deregisters
@@ -12,7 +13,7 @@
 //!
 //! # Notes and channels
 //!
-//! As for the client: notes are MIDI note numbers 0..=127 (higher values wrap), and an optional
+//! As in `mts-esp-client`: notes are MIDI note numbers 0..=127 (higher values wrap), and an optional
 //! channel is `Some(0..=15)` or `None` for every channel (channels above 15 count as `None`).
 //! The multi-channel calls take a channel 0..=15 and do nothing for higher ones.
 //!
@@ -25,7 +26,7 @@
 //!
 //! ```no_run
 //! # // Not run: it would take over the MTS-ESP session of whoever runs the doc tests.
-//! match mts_esp::Master::register() {
+//! match mts_esp_master::Master::register() {
 //!   Ok(master) => {
 //!     // 12-TET with A4 = 432 Hz
 //!     let a432: [f64; 128] = core::array::from_fn(|k| 432.0 * ((k as f64 - 69.0) / 12.0).exp2());
@@ -293,11 +294,14 @@ impl fmt::Debug for Master {
 }
 
 fn note_arg(note: u8) -> core::ffi::c_char {
-  crate::note_arg(note)
+  (note & 127) as _
 }
 
 fn channel_arg(channel: Option<u8>) -> core::ffi::c_schar {
-  crate::channel_arg(channel)
+  match channel {
+    Some(c) if c < 16 => c as _,
+    _ => -1,
+  }
 }
 
 fn multi_channel_arg(channel: u8) -> Option<core::ffi::c_schar> {
@@ -337,6 +341,9 @@ mod tests {
 
   #[test]
   fn arguments() {
+    assert_eq!(note_arg(200), 72);
+    assert_eq!(channel_arg(None), -1);
+    assert_eq!(channel_arg(Some(16)), -1);
     assert_eq!(key_arg(None), -1);
     assert_eq!(key_arg(Some(127)), 127);
     assert_eq!(key_arg(Some(128)), -1);
@@ -369,7 +376,7 @@ mod tests {
   }
 
   /// Registers a master in the session (with a real libMTS and IPC, every process's), so not run
-  /// by default: `cargo test --features master -- --ignored`, with no host running.
+  /// by default: `cargo test -p mts-esp-master -- --ignored`, with no host running.
   #[test]
   #[ignore]
   fn one_master_per_process() {

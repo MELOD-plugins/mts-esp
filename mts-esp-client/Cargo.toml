@@ -1,0 +1,10 @@
+[package]
+name = "mts-esp-client"
+description = "Safe bindings to ODDSound's MTS-ESP microtuning client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+mts-esp-client-sys.workspace = true

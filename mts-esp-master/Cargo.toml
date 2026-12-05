@@ -1,0 +1,10 @@
+[package]
+name = "mts-esp-master"
+description = "Safe bindings to ODDSound's MTS-ESP microtuning master"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+mts-esp-master-sys.workspace = true
