@@ -88,6 +88,12 @@ committed, so building needs no extra tools.
 a master is ignored by default, as it takes over the MTS-ESP session; run it with no host open:
 `cargo test -p mts-esp-master -- --ignored`.
 
+## Commits
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+`.githooks/commit-msg` checks the header; enable it once per clone:
+`git config core.hooksPath .githooks`.
+
 ## License
 
 BSD Zero Clause License; see `LICENSE`.

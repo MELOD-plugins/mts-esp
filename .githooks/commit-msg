@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Checks that the commit message starts with a Conventional Commits 1.0.0 header
+# (https://www.conventionalcommits.org/en/v1.0.0/), e.g. `fix(mts-esp-client): keep the map size`.
+# Enable it once per clone with `git config core.hooksPath .githooks`.
+# Messages git writes itself (merges, reverts, fixup!/squash!/amend!) are let through.
+set -euo pipefail
+
+types="feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert"
+
+# The header is the first line that isn't a comment; the lines after it, the rest.
+header=""
+after_header=""
+found=0
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in "#"*) continue ;; esac
+  if [ "$found" = 0 ]; then
+    [ -z "$line" ] && continue
+    header="$line"
+    found=1
+  else
+    after_header="$line"
+    break
+  fi
+done < "$1"
+
+fail() {
+  printf 'commit-msg: %s\n  header: %s\n' "$1" "$header" >&2
+  printf '  expected: <type>[(scope)][!]: <description>, type one of %s\n' "${types//|/, }" >&2
+  printf '  see https://www.conventionalcommits.org/en/v1.0.0/\n' >&2
+  exit 1
+}
+
+[ "$found" = 1 ] || exit 0 # empty message: git aborts the commit itself
+
+if printf '%s\n' "$header" | grep -Eq '^(Merge |Revert "|(fixup|squash|amend)! )'; then
+  exit 0
+fi
+
+# Types aren't case-sensitive (spec item 15); the scope is a noun such as a crate name.
+printf '%s\n' "$header" | grep -Eiq "^($types)(\([a-z0-9._-]+\))?!?: [^ ]" \
+  || fail "the header isn't a Conventional Commits header"
+[ -z "$after_header" ] || fail "the header must be followed by a blank line before the body"
