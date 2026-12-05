@@ -43,5 +43,6 @@ use the API.
 
 ## License
 
-MTS-ESP is © ODDSound Ltd under a permissive license that needs no notice
-(`MTS-ESP/LICENSE`); list it in a plugin's third-party licenses anyway, as it is compiled in.
+These crates are under the BSD Zero Clause License (`LICENSE`). MTS-ESP is © ODDSound Ltd
+under a permissive license that needs no notice (`MTS-ESP/LICENSE`); list it in a plugin's
+third-party licenses anyway, as it is compiled in.

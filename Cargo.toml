@@ -6,6 +6,7 @@ members = ["mts-esp", "mts-esp-client-sys", "mts-esp-master-sys"]
 version = "0.1.0"
 edition = "2024"
 publish = false
+license = "0BSD"
 
 [workspace.dependencies]
 cc = "1"

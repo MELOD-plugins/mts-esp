@@ -4,6 +4,7 @@ description = "Raw bindings to ODDSound's MTS-ESP client library (libMTSClient)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 links = "MTSClient"
 build = "build.rs"
 
