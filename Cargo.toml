@@ -5,10 +5,14 @@ members = ["mts-esp-client", "mts-esp-client-sys", "mts-esp-master", "mts-esp-ma
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-publish = false
+rust-version = "1.85"
+authors = ["MELOD"]
 license = "0BSD"
+repository = "https://github.com/MELOD-plugins/mts-esp"
+readme = "README.md"
+keywords = ["mts-esp", "microtuning", "tuning", "audio", "plugin"]
 
 [workspace.dependencies]
 cc = "1"
-mts-esp-client-sys = { path = "mts-esp-client-sys" }
-mts-esp-master-sys = { path = "mts-esp-master-sys" }
+mts-esp-client-sys = { path = "mts-esp-client-sys", version = "0.1.0" }
+mts-esp-master-sys = { path = "mts-esp-master-sys", version = "0.1.0" }

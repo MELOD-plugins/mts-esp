@@ -3,8 +3,13 @@ name = "mts-esp-client"
 description = "Safe bindings to ODDSound's MTS-ESP microtuning client"
 version.workspace = true
 edition.workspace = true
-publish.workspace = true
+rust-version.workspace = true
+authors.workspace = true
 license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories = ["api-bindings", "multimedia::audio"]
 
 [dependencies]
 mts-esp-client-sys.workspace = true

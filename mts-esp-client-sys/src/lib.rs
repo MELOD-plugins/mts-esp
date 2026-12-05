@@ -1,9 +1,9 @@
-//! Raw, unsafe bindings to ODDSound's [MTS-ESP](https://github.com/ODDSound/MTS-ESP) client
+//! Raw, unsafe bindings to ODDSound's [`MTS-ESP`](https://github.com/ODDSound/MTS-ESP) client
 //! library (`libMTSClient`), for plugins that follow a microtuning master.
 //!
 //! `libMTSClient.cpp` is compiled into this crate. It loads the user's installed `libMTS`
 //! dynamic library at run time; when that isn't installed, every function still works and
-//! returns 12-TET tuning. See `MTS-ESP/Client/libMTSClient.h` for the integration steps.
+//! returns 12-TET tuning. See `upstream/libMTSClient.h` for the integration steps.
 //!
 //! Register one client per plugin instance with [`MTS_RegisterClient`] and pass it to
 //! [`MTS_DeregisterClient`] when the instance goes away. MIDI notes are 0..=127, channels

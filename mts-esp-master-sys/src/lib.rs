@@ -1,11 +1,11 @@
-//! Raw, unsafe bindings to ODDSound's [MTS-ESP](https://github.com/ODDSound/MTS-ESP) master
+//! Raw, unsafe bindings to ODDSound's [`MTS-ESP`](https://github.com/ODDSound/MTS-ESP) master
 //! library (`libMTSMaster`), for a plugin that sets the tuning of every MTS-ESP client in the
 //! session.
 //!
 //! `libMTSMaster.cpp` is compiled into this crate. It loads the user's installed `libMTS`
 //! dynamic library at run time; when that isn't installed, every function is a no-op.
 //! Only one master may be registered at a time: check [`MTS_CanRegisterMaster`] before
-//! [`MTS_RegisterMaster`]. See `MTS-ESP/Master/libMTSMaster.h` for the full protocol,
+//! [`MTS_RegisterMaster`]. See `upstream/libMTSMaster.h` for the full protocol,
 //! including the IPC/reinitialize case.
 
 #![no_std]

@@ -1,4 +1,4 @@
-//! Safe bindings to the client side of ODDSound's [MTS-ESP](https://github.com/ODDSound/MTS-ESP)
+//! Safe bindings to the client side of ODDSound's [`MTS-ESP`](https://github.com/ODDSound/MTS-ESP)
 //! microtuning, for synths that follow the tuning a master plugin sets for the whole session
 //! (the master side is the `mts-esp-master` crate).
 //!
@@ -23,8 +23,12 @@
 //!
 //! [`Client::new`] and dropping a client allocate and talk to `libMTS`: do both off the audio
 //! thread. Everything else is real-time safe (no allocation or locks) except
-//! [`Client::scale_name`], which returns a `String` ([`Client::scale_name_into`] doesn't). Queries that update the client's caches take
-//! `&mut self`; the rest take `&self`. A client is `Send` and `Sync`.
+//! [`Client::scale_name`], which returns a `String` ([`Client::scale_name_into`] doesn't).
+//! Queries that update the client's caches take `&mut self`; the rest take `&self`. A client is
+//! `Send` and `Sync`.
+//!
+//! Don't keep a [`Client`] in a `static` or a thread-local: `libMTS` is unloaded with the
+//! plugin binary, and a client dropped after that would call into it.
 //!
 //! ```
 //! let mut client = mts_esp_client::Client::new();
@@ -52,6 +56,11 @@ unsafe impl Sync for Client {}
 impl Client {
   /// Registers a client with MTS-ESP. Call it when the plugin instance is created (not on the
   /// audio thread).
+  ///
+  /// # Panics
+  ///
+  /// If `MTS_RegisterClient` returns null, which it doesn't: it allocates with C++ `new`.
+  #[must_use]
   pub fn new() -> Self {
     // SAFETY: no preconditions; the result is checked for null.
     let raw = unsafe { sys::MTS_RegisterClient() };
@@ -65,6 +74,7 @@ impl Client {
   }
 
   /// Whether a master plugin is connected, so its tuning is in use.
+  #[must_use]
   pub fn has_master(&self) -> bool {
     // SAFETY: `ptr` is a live client.
     unsafe { sys::MTS_HasMaster(self.ptr()) }
@@ -73,30 +83,35 @@ impl Client {
   /// Whether the installed `libMTS` is older than this API and may lack some features. Worth
   /// telling the user, with a pointer to the installers at
   /// <https://github.com/ODDSound/MTS-ESP/tree/main/libMTS>.
+  #[must_use]
   pub fn should_update_library(&self) -> bool {
     // SAFETY: `ptr` is a live client.
     unsafe { sys::MTS_Client_ShouldUpdateLibrary(self.ptr()) }
   }
 
   /// Whether the master unmapped this note, so a note-on for it should play nothing.
+  #[must_use]
   pub fn should_filter_note(&mut self, note: u8, channel: Option<u8>) -> bool {
     // SAFETY: `ptr` is a live client, `&mut self` covers the state it updates.
     unsafe { sys::MTS_ShouldFilterNote(self.ptr(), note_arg(note), channel_arg(channel)) }
   }
 
   /// The note's frequency in Hz.
+  #[must_use]
   pub fn note_to_frequency(&mut self, note: u8, channel: Option<u8>) -> f64 {
     // SAFETY: as in `should_filter_note`.
     unsafe { sys::MTS_NoteToFrequency(self.ptr(), note_arg(note), channel_arg(channel)) }
   }
 
   /// How far the note is retuned from 12-TET (A4 = 440 Hz), in semitones.
+  #[must_use]
   pub fn retuning_in_semitones(&mut self, note: u8, channel: Option<u8>) -> f64 {
     // SAFETY: as in `should_filter_note`.
     unsafe { sys::MTS_RetuningInSemitones(self.ptr(), note_arg(note), channel_arg(channel)) }
   }
 
   /// The note's frequency divided by its 12-TET frequency (A4 = 440 Hz).
+  #[must_use]
   pub fn retuning_as_ratio(&mut self, note: u8, channel: Option<u8>) -> f64 {
     // SAFETY: as in `should_filter_note`.
     unsafe { sys::MTS_RetuningAsRatio(self.ptr(), note_arg(note), channel_arg(channel)) }
@@ -104,6 +119,7 @@ impl Client {
 
   /// The mapped note whose pitch is closest to `hz`. When the note will be sent on a known
   /// channel, pass it, so that channel's table is used.
+  #[must_use]
   pub fn frequency_to_note(&self, hz: f64, channel: Option<u8>) -> u8 {
     // SAFETY: `ptr` is a live client; this only reads its state.
     let note = unsafe { sys::MTS_FrequencyToNote(self.ptr(), hz, channel_arg(channel)) };
@@ -112,29 +128,35 @@ impl Client {
 
   /// The mapped note closest to `hz` and the channel (0..=15) to send it on, for senders free to
   /// pick any channel; multi-channel tables are searched too.
+  #[must_use]
   pub fn frequency_to_note_and_channel(&self, hz: f64) -> (u8, u8) {
     let mut channel: core::ffi::c_schar = 0;
     // SAFETY: `ptr` is a live client and `channel` a valid place for the result.
-    let note = unsafe { sys::MTS_FrequencyToNoteAndChannel(self.ptr(), hz, &mut channel) };
+    let note = unsafe { sys::MTS_FrequencyToNoteAndChannel(self.ptr(), hz, &raw mut channel) };
     (note as u8 & 127, channel as u8 & 15)
   }
 
   /// The current scale's name: the master's, or the one from MTS SysEx ("12-TET" before any).
-  /// Allocates.
+  /// Allocates. While the master renames the scale, it may return a mix of the old and new
+  /// names; the next call has the new one.
+  #[must_use]
   pub fn scale_name(&self) -> String {
     // SAFETY: `ptr` is a live client.
     let name = unsafe { sys::MTS_GetScaleName(self.ptr()) };
     if name.is_null() {
       return String::new();
     }
-    // SAFETY: a non-null result is a NUL-terminated string that lives at least until the scale
-    // changes; it is copied right away.
+    // SAFETY: a non-null result is a NUL-terminated string that stays valid: the client's own
+    // buffer (only `parse_midi`, under `&mut self`, writes it) or, with a master, `libMTS`'s
+    // fixed buffer. A master renaming the scale meanwhile may leave a mix of the old and new
+    // names, never a missing NUL. It is copied right away.
     unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned()
   }
 
   /// Copies as much of the scale's name as fits into `out` (bytes of UTF-8, perhaps cut inside
   /// a character) and returns how many bytes it copied. Real-time safe, unlike
-  /// [`Client::scale_name`].
+  /// [`Client::scale_name`]. Like it, it may read a mix of two names while the master renames
+  /// the scale.
   pub fn scale_name_into(&self, out: &mut [u8]) -> usize {
     // SAFETY: `ptr` is a live client.
     let name = unsafe { sys::MTS_GetScaleName(self.ptr()) };
@@ -149,30 +171,35 @@ impl Client {
   }
 
   /// The ratio of the scale's period (2.0 for an octave, the default without a master).
+  #[must_use]
   pub fn period_ratio(&self) -> f64 {
     // SAFETY: `ptr` is a live client.
     unsafe { sys::MTS_GetPeriodRatio(self.ptr()) }
   }
 
   /// The scale's period in semitones (12.0 without a master).
+  #[must_use]
   pub fn period_semitones(&mut self) -> f64 {
     // SAFETY: `ptr` is a live client, `&mut self` covers the cache it updates.
     unsafe { sys::MTS_GetPeriodSemitones(self.ptr()) }
   }
 
   /// The number of keys between repeats of the keyboard mapping, if the master gave one.
+  #[must_use]
   pub fn map_size(&self) -> Option<u8> {
     // SAFETY: `ptr` is a live client.
     valid_key(unsafe { sys::MTS_GetMapSize(self.ptr()) })
   }
 
   /// The key the keyboard mapping starts on, if the master gave one.
+  #[must_use]
   pub fn map_start_key(&self) -> Option<u8> {
     // SAFETY: `ptr` is a live client.
     valid_key(unsafe { sys::MTS_GetMapStartKey(self.ptr()) })
   }
 
   /// The key whose frequency the tuning is defined from, if the master gave one.
+  #[must_use]
   pub fn ref_key(&self) -> Option<u8> {
     // SAFETY: `ptr` is a live client.
     valid_key(unsafe { sys::MTS_GetRefKey(self.ptr()) })
@@ -190,6 +217,7 @@ impl Client {
   }
 
   /// Whether a valid MTS SysEx message was received, so its tuning is used without a master.
+  #[must_use]
   pub fn has_received_mts_sysex(&self) -> bool {
     // SAFETY: `ptr` is a live client.
     unsafe { sys::MTS_HasReceivedMTSSysEx(self.ptr()) }

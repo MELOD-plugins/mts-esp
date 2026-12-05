@@ -1,16 +1,11 @@
-//! Compiles ODDSound's libMTSClient.cpp (from the MTS-ESP submodule) into a static library.
-//! It loads the user's installed libMTS at run time, so nothing else is linked.
+//! Compiles ODDSound's `libMTSClient.cpp` (vendored in `upstream/`) into a static library.
+//! It loads the user's installed `libMTS` at run time, so nothing else is linked.
 
 use std::{env, path::PathBuf};
 
 fn main() {
-  let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../MTS-ESP/Client");
+  let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("set by Cargo")).join("upstream");
   let source = dir.join("libMTSClient.cpp");
-  assert!(
-    source.exists(),
-    "{} is missing: run `git submodule update --init`",
-    source.display()
-  );
   println!("cargo:rerun-if-changed={}", source.display());
   println!("cargo:rerun-if-changed={}", dir.join("libMTSClient.h").display());
 
