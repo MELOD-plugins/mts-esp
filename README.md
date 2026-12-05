@@ -38,18 +38,24 @@ can't:
 
 ```rust
 match mts_esp_master::Master::register() {
-  Ok(mut master) => master.set_note_tunings(&frequencies),
+  Ok(master) => self.master = Some(master),
   Err(e) if e.can_reinitialize() => { /* offer to take over from a crashed master */ }
   Err(e) => { /* tell the user: {e} */ }
 }
+// Later, whenever the tuning changes:
+if let Some(master) = &mut self.master {
+  master.set_note_tunings(&frequencies);
+}
 ```
 
-The master deregisters when dropped.
+Keep the master as long as the plugin instance is the session's master: it deregisters when
+dropped.
 
 ### Threads
 
 Both safe types are `Send` and `Sync`. Create and drop them off the audio thread; the other
-calls are real-time safe. See each crate's documentation for the details.
+calls are real-time safe, except `Client::scale_name`, which allocates. See each crate's
+documentation for the details.
 
 ## How it works
 

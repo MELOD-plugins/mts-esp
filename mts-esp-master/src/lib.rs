@@ -35,6 +35,7 @@
 //! # // Not run: it would take over the MTS-ESP session of whoever runs the doc tests.
 //! match mts_esp_master::Master::register() {
 //!   Ok(mut master) => {
+//!     // Keep `master` in the plugin instance: dropping it deregisters.
 //!     // 12-TET with A4 = 432 Hz
 //!     let a432: [f64; 128] = core::array::from_fn(|k| 432.0 * ((k as f64 - 69.0) / 12.0).exp2());
 //!     master.set_note_tunings(&a432);

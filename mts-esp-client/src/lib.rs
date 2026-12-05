@@ -159,9 +159,8 @@ impl Client {
   /// Real-time safe, unlike [`Client::scale_name`]. Like it, it may read a mix of two names while
   /// the master renames the scale.
   ///
-  /// The bytes are usually UTF-8 but not always (a master may set any bytes, and a SysEx name
-  /// may hold a stray `0xF0`), and the cut may fall inside a character: decode them lossily,
-  /// e.g. with [`String::from_utf8_lossy`].
+  /// The bytes are usually UTF-8 but not always (a master may set any bytes), and the cut may
+  /// fall inside a character: decode them lossily, e.g. with [`String::from_utf8_lossy`].
   pub fn scale_name_into(&self, out: &mut [u8]) -> usize {
     // SAFETY: `ptr` is a live client.
     let name = unsafe { sys::MTS_GetScaleName(self.ptr()) };
@@ -190,8 +189,8 @@ impl Client {
   }
 
   /// The number of keys between repeats of the keyboard mapping, if the master gave one.
-  /// Without a master, 12 after an octave-format MTS SysEx message, until the next
-  /// [`Client::parse_midi`] call without one.
+  /// Without a master, 12 after a scale/octave MTS SysEx message, until an MTS message of
+  /// another format.
   #[must_use]
   pub fn map_size(&self) -> Option<u8> {
     // SAFETY: `ptr` is a live client.
@@ -199,7 +198,7 @@ impl Client {
   }
 
   /// The key the keyboard mapping starts on, if the master gave one. Without a master, 60 after
-  /// an octave-format MTS SysEx message, until the next [`Client::parse_midi`] call without one.
+  /// a scale/octave MTS SysEx message, until an MTS message of another format.
   #[must_use]
   pub fn map_start_key(&self) -> Option<u8> {
     // SAFETY: `ptr` is a live client.
@@ -213,19 +212,23 @@ impl Client {
     valid_key(unsafe { sys::MTS_GetRefKey(self.ptr()) })
   }
 
-  /// Reads MIDI Tuning Standard SysEx messages (every format) from `data`, retuning the client
-  /// while no master is connected. Each call must hold whole messages: the parser keeps no
-  /// state between calls.
+  /// Reads the MIDI Tuning Standard SysEx messages (every format) in `data`, retuning the client
+  /// while no master is connected. `data` may hold any number of messages, and other MIDI, which
+  /// is skipped. Messages must be whole: the parser keeps no state between calls.
   ///
-  /// Pass only MTS SysEx messages. Other bytes are skipped, but every call that holds no
-  /// octave-format message resets [`Client::map_size`] and [`Client::map_start_key`] (upstream's
-  /// parser does), so a later note-on or other SysEx would lose them. The tuning itself stays.
+  /// Each MTS message of a format other than scale/octave resets [`Client::map_size`] and
+  /// [`Client::map_start_key`] (upstream's parser does). The tuning itself stays.
   pub fn parse_midi(&mut self, data: &[u8]) {
-    // Slices longer than i32::MAX can't be passed at once; MTS messages are far shorter.
-    let len = data.len().min(i32::MAX as usize);
-    // SAFETY: `ptr` is a live client, `&mut self` covers the tables it updates, and `data` is
-    // valid for `len` bytes.
-    unsafe { sys::MTS_ParseMIDIDataU(self.ptr(), data.as_ptr(), len as _) }
+    // Upstream's parser doesn't reset its note counter between messages, so a second message in
+    // the same call is misread: pass it one message at a time. Only MTS ones, as it resets the
+    // map size and start key for anything else.
+    for message in mts_messages(data) {
+      // Slices longer than i32::MAX can't be passed at once; MTS messages are far shorter.
+      let len = message.len().min(i32::MAX as usize);
+      // SAFETY: `ptr` is a live client, `&mut self` covers the tables it updates, and `message`
+      // is valid for `len` bytes.
+      unsafe { sys::MTS_ParseMIDIDataU(self.ptr(), message.as_ptr(), len as _) }
+    }
   }
 
   /// Whether a valid MTS SysEx message was received, so its tuning is used without a master.
@@ -270,6 +273,29 @@ fn channel_arg(channel: Option<u8>) -> core::ffi::c_schar {
 
 fn valid_key(value: core::ffi::c_schar) -> Option<u8> {
   (value >= 0).then_some(value as u8)
+}
+
+/// The MTS SysEx messages in `data`: each from its `0xF0` to its `0xF7`, or to the next `0xF0`
+/// or the end when unterminated. A message is MTS when its first data bytes (skipping status
+/// bytes, as upstream does) are a universal SysEx ID (`0x7E`/`0x7F`), any device ID and `0x08`.
+fn mts_messages(mut data: &[u8]) -> impl Iterator<Item = &[u8]> {
+  core::iter::from_fn(move || {
+    loop {
+      let start = data.iter().position(|&b| b == 0xF0)?;
+      let body = &data[start + 1..];
+      let len = match body.iter().position(|&b| b == 0xF0 || b == 0xF7) {
+        Some(i) if body[i] == 0xF7 => i + 1,
+        Some(i) => i,
+        None => body.len(),
+      };
+      let message = &data[start..=start + len];
+      data = &body[len..];
+      let mut header = message[1..].iter().copied().filter(|&b| b < 0x80);
+      if matches!(header.next(), Some(0x7E | 0x7F)) && header.next().is_some() && header.next() == Some(0x08) {
+        return Some(message);
+      }
+    }
+  })
 }
 
 #[cfg(test)]
@@ -333,6 +359,84 @@ mod tests {
     assert!((client.retuning_in_semitones(69, None) - semitones).abs() < 1e-9);
     assert!((client.retuning_as_ratio(69, None) - (semitones / 12.0).exp2()).abs() < 1e-9);
     assert!(client.retuning_in_semitones(68, None).abs() < 1e-9);
+  }
+
+  #[test]
+  fn finds_mts_messages() {
+    let data = [
+      0x90, 60, 100, // note-on
+      0xF0, 0x7F, 0x7F, 0x08, 0x02, 0xF7, // MTS
+      0xF0, 0x43, 0x10, 0xF7, // other SysEx
+      0xF0, 0x7E, 0xF8, 0x00, 0x08, 0x09, // MTS with a clock byte, unterminated
+      0xF0, 0x7E, 0x00, // too short
+      0xF0, 0x7E, 0x00, 0x08, // MTS, cut at the end
+    ];
+    let found: Vec<&[u8]> = mts_messages(&data).collect();
+    assert_eq!(
+      found,
+      [
+        &[0xF0, 0x7F, 0x7F, 0x08, 0x02, 0xF7][..],
+        &[0xF0, 0x7E, 0xF8, 0x00, 0x08, 0x09],
+        &[0xF0, 0x7E, 0x00, 0x08],
+      ]
+    );
+    assert_eq!(mts_messages(&[]).count(), 0);
+  }
+
+  /// A single note tuning change (real time) retuning each `(note, to)` to MIDI note `to`.
+  fn single_note_message(tunings: &[(u8, u8)]) -> Vec<u8> {
+    let mut m = vec![0xF0, 0x7F, 0x7F, 0x08, 0x02, 0x00, tunings.len() as u8];
+    for &(note, to) in tunings {
+      m.extend([note, to, 0, 0]);
+    }
+    m.push(0xF7);
+    m
+  }
+
+  /// A scale/octave tuning (2-byte, non-real time, every channel) detuning C by `c_detune`/8192
+  /// semitone; the other pitch classes stay.
+  fn octave_message(c_detune: u16) -> Vec<u8> {
+    let mut m = vec![0xF0, 0x7E, 0x7F, 0x08, 0x09, 0x03, 0x7F, 0x7F];
+    let c = 0x2000 + c_detune;
+    m.extend([(c >> 7) as u8, (c & 127) as u8]);
+    for _ in 1..12 {
+      m.extend([0x40, 0x00]);
+    }
+    m.push(0xF7);
+    m
+  }
+
+  #[test]
+  fn several_messages_in_one_call() {
+    let mut client = Client::new();
+    if client.has_master() {
+      return;
+    }
+    let mut data = octave_message(0);
+    data.extend(octave_message(2048));
+    data.extend(single_note_message(&[(60, 62)]));
+    data.extend(single_note_message(&[(64, 66), (67, 69)]));
+    client.parse_midi(&data);
+    // The last octave message detunes every C, then the single note messages retune their notes.
+    for (note, semitones) in [(0, 0.25), (12, 0.25), (120, 0.25), (60, 2.0), (64, 2.0), (67, 2.0)] {
+      let retuning = client.retuning_in_semitones(note, None);
+      assert!((retuning - semitones).abs() < 1e-3, "note {note}: {retuning}");
+    }
+    // The last message isn't octave-format.
+    assert_eq!((client.map_size(), client.map_start_key()), (None, None));
+  }
+
+  #[test]
+  fn other_midi_keeps_the_map() {
+    let mut client = Client::new();
+    if client.has_master() {
+      return;
+    }
+    client.parse_midi(&octave_message(0));
+    client.parse_midi(&[0x90, 60, 100, 0xF0, 0x43, 0x10, 0xF7]);
+    assert_eq!((client.map_size(), client.map_start_key()), (Some(12), Some(60)));
+    client.parse_midi(&single_note_message(&[(60, 61)]));
+    assert_eq!((client.map_size(), client.map_start_key()), (None, None));
   }
 
   #[test]
