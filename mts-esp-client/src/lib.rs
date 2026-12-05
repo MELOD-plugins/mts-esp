@@ -1,6 +1,6 @@
 //! Safe bindings to the client side of ODDSound's [`MTS-ESP`](https://github.com/ODDSound/MTS-ESP)
 //! microtuning, for synths that follow the tuning a master plugin sets for the whole session
-//! (the master side is the `mts-esp-master` crate).
+//! (the master side is the [`mts-esp-master`](https://docs.rs/mts-esp-master) crate).
 //!
 //! Each plugin instance owns one [`Client`]. On every note-on, ask it whether to play the note
 //! ([`Client::should_filter_note`]) and at which pitch ([`Client::note_to_frequency`] or
@@ -130,6 +130,14 @@ impl Client {
 
   /// The mapped note closest to `hz` and the channel (0..=15) to send it on, for senders free to
   /// pick any channel; multi-channel tables are searched too.
+  ///
+  /// ```
+  /// // An arpeggiator sending a 300 Hz note to a tuned synth
+  /// let client = mts_esp_client::Client::new();
+  /// let (note, channel) = client.frequency_to_note_and_channel(300.0);
+  /// let note_on = [0x90 | channel, note, 100];
+  /// # assert!(note < 128 && channel < 16);
+  /// ```
   #[must_use]
   pub fn frequency_to_note_and_channel(&self, hz: f64) -> (u8, u8) {
     let mut channel: core::ffi::c_schar = 0;
@@ -161,6 +169,14 @@ impl Client {
   ///
   /// The bytes are usually UTF-8 but not always (a master may set any bytes), and the cut may
   /// fall inside a character: decode them lossily, e.g. with [`String::from_utf8_lossy`].
+  ///
+  /// ```
+  /// let client = mts_esp_client::Client::new();
+  /// let mut buf = [0; 64];
+  /// let len = client.scale_name_into(&mut buf);
+  /// let name = String::from_utf8_lossy(&buf[..len]); // later, off the audio thread
+  /// # assert!(!name.is_empty());
+  /// ```
   pub fn scale_name_into(&self, out: &mut [u8]) -> usize {
     // SAFETY: `ptr` is a live client.
     let name = unsafe { sys::MTS_GetScaleName(self.ptr()) };
@@ -218,6 +234,16 @@ impl Client {
   ///
   /// Each MTS message of a format other than scale/octave resets [`Client::map_size`] and
   /// [`Client::map_start_key`] (upstream's parser does). The tuning itself stays.
+  ///
+  /// ```
+  /// let mut client = mts_esp_client::Client::new();
+  /// // Single note tuning change (real time): note 69 sounds as note 70
+  /// client.parse_midi(&[0xF0, 0x7F, 0x7F, 0x08, 0x02, 0x00, 0x01, 69, 70, 0x00, 0x00, 0xF7]);
+  /// assert!(client.has_received_mts_sysex());
+  /// if !client.has_master() {
+  ///   assert!((client.retuning_in_semitones(69, None) - 1.0).abs() < 1e-6);
+  /// }
+  /// ```
   pub fn parse_midi(&mut self, data: &[u8]) {
     // Upstream's parser doesn't reset its note counter between messages, so a second message in
     // the same call is misread: pass it one message at a time. Only MTS ones, as it resets the

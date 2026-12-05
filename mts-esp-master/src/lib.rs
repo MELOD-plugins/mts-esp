@@ -1,6 +1,6 @@
 //! Safe bindings to the master side of ODDSound's [`MTS-ESP`](https://github.com/ODDSound/MTS-ESP)
 //! microtuning, for a plugin that sets the tuning of every MTS-ESP client in the session (the
-//! client side is the `mts-esp-client` crate).
+//! client side is the [`mts-esp-client`](https://docs.rs/mts-esp-client) crate).
 //!
 //! Only one master may be registered in a session. [`Master::register`] registers one, or says
 //! why it can't ([`RegisterError`]); the [`Master`] it returns sets the tuning and deregisters
@@ -16,6 +16,9 @@
 //! As in `mts-esp-client`: notes are MIDI note numbers 0..=127 (higher values wrap), and an
 //! optional channel is `Some(0..=15)` or `None` for every channel (channels above 15 count as
 //! `None`). The multi-channel calls take a channel 0..=15 and do nothing for higher ones.
+//!
+//! Frequencies and the period ratio must be finite and positive: they are passed on as given,
+//! and clients compute with them (a zero frequency gives them an infinite retuning).
 //!
 //! # Threads and real time
 //!
@@ -70,6 +73,27 @@ static REGISTERED: AtomicBool = AtomicBool::new(false);
 /// master is alive. `libMTS` has no way to tell us: this master's calls then change the new
 /// master's tuning, and dropping it deregisters the new master. Only the user can sort that out
 /// (by removing one of the two), so say in the plugin that it is the session's master.
+///
+/// ```no_run
+/// # // Not run: it would take over the MTS-ESP session of whoever runs the doc tests.
+/// /// A plugin instance that sets the session's tuning when it can.
+/// struct Plugin {
+///   master: Option<mts_esp_master::Master>,
+/// }
+///
+/// impl Plugin {
+///   fn new() -> Self {
+///     Self { master: mts_esp_master::Master::register().ok() }
+///   }
+///
+///   fn tuning_changed(&mut self, hz: &[f64; 128], name: &str) {
+///     if let Some(master) = &mut self.master {
+///       master.set_note_tunings(hz);
+///       master.set_scale_name(name);
+///     }
+///   }
+/// }
+/// ```
 pub struct Master {
   _private: (),
 }
@@ -78,12 +102,13 @@ pub struct Master {
 ///
 /// Neither `Copy` nor `Clone`: an error describes the session when registering failed, so
 /// [`RegisterError::reinitialize`] consumes it. Ask the user right away rather than keeping it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RegisterError {
   /// Another master is connected (in this session, or left behind by a host that crashed).
   /// Tell the user; offer [`RegisterError::reinitialize`] only if
   /// [`RegisterError::can_reinitialize`].
+  #[non_exhaustive]
   Taken {
     /// The session shares tuning between processes (IPC), so the master may be a stale one from
     /// a crashed process.
@@ -109,6 +134,16 @@ impl RegisterError {
   /// without resetting.
   /// `None` when [`RegisterError::can_reinitialize`] is false, or this plugin binary got a
   /// master meanwhile.
+  ///
+  /// ```no_run
+  /// # // Not run: it would take over the MTS-ESP session of whoever runs the doc tests.
+  /// # fn user_agrees_to_take_over() -> bool { true }
+  /// let master = match mts_esp_master::Master::register() {
+  ///   Ok(master) => Some(master),
+  ///   Err(e) if e.can_reinitialize() && user_agrees_to_take_over() => e.reinitialize(),
+  ///   Err(_) => None,
+  /// };
+  /// ```
   #[must_use]
   pub fn reinitialize(self) -> Option<Master> {
     if !self.can_reinitialize() {
@@ -261,10 +296,23 @@ impl Master {
     unsafe { sys::MTS_SetRefKey(key_arg(key)) }
   }
 
-  /// Whether clients should play nothing for the note, on `channel` or (`None`) every channel.
-  pub fn filter_note(&mut self, note: u8, channel: Option<u8>, filter: bool) {
+  /// Sets whether clients should play nothing for the note, on `channel` or (`None`) every
+  /// channel.
+  ///
+  /// ```no_run
+  /// # // Not run: it would take over the MTS-ESP session of whoever runs the doc tests.
+  /// # fn main() -> Result<(), mts_esp_master::RegisterError> {
+  /// let mut master = mts_esp_master::Master::register()?;
+  /// // A 7-note scale on the white keys: filter the black ones.
+  /// for note in (0..128).filter(|n| [1, 3, 6, 8, 10].contains(&(n % 12))) {
+  ///   master.set_note_filtered(note, None, true);
+  /// }
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn set_note_filtered(&mut self, note: u8, channel: Option<u8>, filtered: bool) {
     // SAFETY: no preconditions.
-    unsafe { sys::MTS_FilterNote(filter, note_arg(note), channel_arg(channel)) }
+    unsafe { sys::MTS_FilterNote(filtered, note_arg(note), channel_arg(channel)) }
   }
 
   /// No note filtered any more (the multi-channel filters stay).
@@ -275,6 +323,22 @@ impl Master {
 
   /// Whether `channel` (0..=15) takes part in the multi-channel tuning (keyboards with more than
   /// 128 keys). Only clients that pass channels use it; keep the general tuning set too.
+  ///
+  /// ```no_run
+  /// # // Not run: it would take over the MTS-ESP session of whoever runs the doc tests.
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// # let general = [440.0; 128];
+  /// # let keys = [440.0; 256];
+  /// let mut master = mts_esp_master::Master::register()?;
+  /// // 256 keys over channels 0 and 1, plus a general tuning for clients without channels.
+  /// master.set_note_tunings(&general);
+  /// for (channel, hz) in keys.chunks_exact(128).enumerate() {
+  ///   master.set_multi_channel(channel as u8, true);
+  ///   master.set_channel_note_tunings(channel as u8, hz.try_into()?);
+  /// }
+  /// # Ok(())
+  /// # }
+  /// ```
   pub fn set_multi_channel(&mut self, channel: u8, on: bool) {
     if let Some(c) = multi_channel_arg(channel) {
       // SAFETY: `c` is a valid channel.
@@ -298,12 +362,12 @@ impl Master {
     }
   }
 
-  /// Whether clients should play nothing for the note on `channel` (0..=15), in the
+  /// Sets whether clients should play nothing for the note on `channel` (0..=15), in the
   /// multi-channel tuning.
-  pub fn filter_channel_note(&mut self, channel: u8, note: u8, filter: bool) {
+  pub fn set_channel_note_filtered(&mut self, channel: u8, note: u8, filtered: bool) {
     if let Some(c) = multi_channel_arg(channel) {
       // SAFETY: `c` is a valid channel.
-      unsafe { sys::MTS_FilterNoteMultiChannel(filter, note_arg(note), c) }
+      unsafe { sys::MTS_FilterNoteMultiChannel(filtered, note_arg(note), c) }
     }
   }
 
@@ -425,7 +489,7 @@ mod tests {
     master.set_scale_name("Test");
     master.set_note_tuning(69, 432.0);
     master.set_map_size(Some(12));
-    master.filter_note(61, None, true);
+    master.set_note_filtered(61, None, true);
     master.clear_note_filter();
     master.set_multi_channel(3, true);
     master.set_multi_channel(3, false);
