@@ -65,8 +65,9 @@ and if the user doesn't have `libMTS`, clients simply use 12-TET and the master 
 
 ## Platforms
 
-- **Windows**: tested. The windows-gnu targets link the C++ runtime statically, so plugins
-  don't need any extra DLLs.
+- **Windows (GNU)**: tested. The windows-gnu targets link the C++ runtime statically, so
+  plugins don't need any extra DLLs.
+- **Windows (MSVC)**: should work, but is untested.
 - **Linux**: tested.
 - **macOS**: should work, but is untested.
 

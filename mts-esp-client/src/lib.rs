@@ -25,7 +25,7 @@
 //! thread. Everything else is real-time safe (no allocation or locks on our side; `libMTS` is
 //! built to be called from audio threads) except [`Client::scale_name`], which returns a
 //! `String` ([`Client::scale_name_into`] doesn't). [`Client::frequency_to_note_and_channel`]
-//! may call into `libMTS` up to 2048 times: fine per note, not per sample.
+//! may call into `libMTS` about 2000 times: fine per note, not per sample.
 //! Queries that update the client's caches take `&mut self`; the rest take `&self`. A client is
 //! `Send` and `Sync`.
 //!
