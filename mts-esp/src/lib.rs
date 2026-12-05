@@ -1,5 +1,6 @@
 //! Safe bindings to the client side of ODDSound's [MTS-ESP](https://github.com/ODDSound/MTS-ESP)
-//! microtuning, for synths that follow the tuning a master plugin sets for the whole session.
+//! microtuning, for synths that follow the tuning a master plugin sets for the whole session,
+//! and (feature `master`) to the master side, [`Master`], for a plugin that sets it.
 //!
 //! Each plugin instance owns one [`Client`]. On every note-on, ask it whether to play the note
 //! ([`Client::should_filter_note`]) and at which pitch ([`Client::note_to_frequency`] or
@@ -36,6 +37,11 @@
 use core::{ffi::CStr, fmt, ptr::NonNull};
 
 use mts_esp_client_sys as sys;
+
+#[cfg(feature = "master")]
+pub mod master;
+#[cfg(feature = "master")]
+pub use master::{Master, RegisterError};
 
 /// A registered MTS-ESP client: one per plugin instance. Deregisters on drop.
 pub struct Client {

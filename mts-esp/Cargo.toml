@@ -1,9 +1,14 @@
 [package]
 name = "mts-esp"
-description = "Safe bindings to ODDSound's MTS-ESP microtuning client"
+description = "Safe bindings to ODDSound's MTS-ESP microtuning client (and master, feature `master`)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# The master side (Master): compiles libMTSMaster.cpp too
+master = ["dep:mts-esp-master-sys"]
+
 [dependencies]
 mts-esp-client-sys.workspace = true
+mts-esp-master-sys = { workspace = true, optional = true }

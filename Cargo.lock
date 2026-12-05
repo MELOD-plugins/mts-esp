@@ -23,6 +23,7 @@ name = "mts-esp"
 version = "0.1.0"
 dependencies = [
  "mts-esp-client-sys",
+ "mts-esp-master-sys",
 ]
 
 [[package]]

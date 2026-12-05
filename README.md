@@ -5,13 +5,22 @@ library, for MELOD's Plugins.
 
 | Crate | Wraps | For |
 |---|---|---|
-| `mts-esp` | `mts-esp-client-sys`, safely | synths: `Client` (use this one) |
+| `mts-esp` | `mts-esp-client-sys` (and `mts-esp-master-sys`, feature `master`), safely | synths: `Client`; tuning sources: `Master` (use this one) |
 | `mts-esp-client-sys` | `MTS-ESP/Client/libMTSClient.{h,cpp}` | plugins that follow the session's tuning |
 | `mts-esp-master-sys` | `MTS-ESP/Master/libMTSMaster.{h,cpp}` | a plugin that sets the session's tuning |
 
 `mts-esp` is the safe layer: one `mts_esp::Client` per plugin instance, notes as `u8`,
 channels as `Option<u8>` (`None` = unknown), `Send + Sync`, real-time safe apart from
-creating/dropping a client and `scale_name()`. There is no safe master layer yet.
+creating/dropping a client and `scale_name()`.
+
+With feature `master` (which also compiles `libMTSMaster.cpp`), `mts_esp::Master::register()`
+registers the session's one master, or returns why not (`RegisterError`): another master is
+connected, or this process already has one. Only an error that `can_reinitialize()` (another
+master with IPC in use, perhaps left by a crashed host) offers `reinitialize()`, upstream's rule
+in the type. The `Master` sets tunings, filters, the scale name and mapping, multi-channel
+tables included, real-time safe; it deregisters on drop. Its registering test is ignored by
+default, as it takes over the session: `cargo test --features master -- --ignored` with no host
+running.
 
 Each `-sys` crate compiles its `.cpp` with `cc` into a static library. That code loads the user's
 installed `libMTS` (`LIBMTS.dll` in `Common Files\MTS-ESP`, `libMTS.dylib`, `libMTS.so`) at

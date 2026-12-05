@@ -10,3 +10,4 @@ publish = false
 [workspace.dependencies]
 cc = "1"
 mts-esp-client-sys = { path = "mts-esp-client-sys" }
+mts-esp-master-sys = { path = "mts-esp-master-sys" }
