@@ -1,5 +1,8 @@
 # Changelog
 
+Each crate release is tagged `<crate>-v<version>` (e.g. `mts-esp-client-v0.1.0`). Crates
+released together get their tags on the same commit.
+
 ## 0.1.0 (unreleased)
 
 First release.
